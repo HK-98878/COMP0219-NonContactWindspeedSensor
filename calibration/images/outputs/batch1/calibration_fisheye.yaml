@@ -1,0 +1,24 @@
+%YAML:1.0
+---
+model: fisheye
+image_width: 4056
+image_height: 3040
+rms: 5.8533350149900878e+02
+camera_matrix: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 1.2910648983614551e+03, 0., 2.0275000000000000e+03, 0.,
+       1.2910648983614551e+03, 1.5195000000000000e+03, 0., 0., 1. ]
+dist_coeffs: !!opencv-matrix
+   rows: 4
+   cols: 1
+   dt: d
+   data: [ 0., 0., 0., 0. ]
+alpha: 1.
+new_camera_matrix: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 1.6553143574674826e-13, 0., 1.3520000000001426e+03, 0.,
+       1.6553143574674826e-13, 1.5198333744145921e+03, 0., 0., 1. ]
