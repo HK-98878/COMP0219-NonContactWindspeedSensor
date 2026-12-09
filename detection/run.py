@@ -15,8 +15,8 @@ def compute_mask(image):
 
     mask = cv2.inRange(
         hsv,
-        np.array([0, 120, 120]),
-        np.array([80, 255, 255])
+        np.array([15, 120, 120]), # 0
+        np.array([80, 255, 255])  # 80
     )
 
     return mask
