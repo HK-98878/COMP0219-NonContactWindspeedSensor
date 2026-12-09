@@ -8,6 +8,8 @@ import time
 import numpy as np
 import math
 
+from ball_tracker import BallTracker
+
 def compute_mask(image):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
 
@@ -18,23 +20,6 @@ def compute_mask(image):
     )
 
     return mask
-def detect_circle(image):
-    mask = compute_mask(image)
-    contours, _ = cv2.findContours(
-        mask, # binary image created before
-        cv2.RETR_EXTERNAL, # retrieve only the outermost contours of objects - returns only outer boundary
-        cv2.CHAIN_APPROX_SIMPLE # how OpenCV stores the points describing the contour (compresses straight segments by keeping their endpoints)
-    )
-
-    if not contours:
-        return None
-
-    # keeps biggest contour
-    contour = max(contours, key=cv2.contourArea)
-
-    # func that finds the smallest circle that completely encloses the detected contour & returns (x,y) of circle center + radius
-    return cv2.minEnclosingCircle(contour)
-
 def detect_contours(image):
     mask = compute_mask(image)
     contours, _ = cv2.findContours(
@@ -46,7 +31,6 @@ def detect_contours(image):
 
 picam2 = Picamera2()
 
-import numpy as np
 c = np.load("calibration_fisheye.npz") # Full res calibration data
 K    = c["K"]                    # 3x3 camera matrix (full-res pixels)
 D    = c["D"]                    # 4x1 fisheye coeffs k1..k4
@@ -73,6 +57,10 @@ K2[1, 2] = (K[1, 2] - y0) * sy           # cy
 newK = cv2.fisheye.estimateNewCameraMatrixForUndistortRectify(K2, D, size, np.eye(3), balance=1.0)
 m1, m2 = cv2.fisheye.initUndistortRectifyMap(K2, D, np.eye(3), newK, size, cv2.CV_16SC2)
 
+# ROI tracking + RANSAC circle fit (see ball_tracker.py). Set r_min / r_max to the
+# ball's expected pixel radius range once known - it makes acquisition more robust.
+tracker = BallTracker("orange")
+
 print("Sensor opened. Press 'q' to quit.")
 mask_mode = False
 contour_mode = False
@@ -80,16 +68,19 @@ detect = False
 while True:
     main = picam2.capture_array("main")
     if(detect):
-        out = detect_circle(main)
+        out = tracker.update(main)
+        roi = tracker.last_roi
+        cv2.rectangle(main, roi[:2], (roi[2] - 1, roi[3] - 1), (255, 255, 0), 1)
         if out is not None:
-            (x, y), radius = out
             cv2.circle(
                 main,
-                (int(round(x)),int(round(y))),
-                int(round(radius)),
+                (int(round(out.cx)),int(round(out.cy))),
+                int(round(out.r)),
                 (255, 255, 255),
                 2
             )
+            cv2.putText(main, f"{out.mode} cov {out.coverage:.2f} {tracker.last_timings['total']*1e3:.2f}ms",
+                        (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
     else:
         if(mask_mode):
             mask = compute_mask(main)
@@ -111,5 +102,6 @@ while True:
         mask_mode = not mask_mode
     if key == ord('d'):
         detect = not detect
+        tracker.reset()
     if key == ord('c'):
         contour_mode = not contour_mode
