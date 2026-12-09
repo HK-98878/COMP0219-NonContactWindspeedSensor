@@ -8,6 +8,7 @@ Needs the rig calibrated first (python -m pendulum_vision.calibrate_rig pivot / 
 """
 
 import argparse
+import faulthandler
 from collections import deque
 import csv
 import math
@@ -33,6 +34,7 @@ def print_pose_report(pose, spread, intr_rms=None):
 
 
 def main(argv=None):
+    faulthandler.enable()   # print the Python stack if OpenCV / libcamera segfaults
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--source", help="override camera.source (picamera, video file or image glob)")

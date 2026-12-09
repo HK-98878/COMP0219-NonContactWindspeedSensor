@@ -10,6 +10,7 @@ Both accept --source to use a recording instead of the live camera.
 """
 
 import argparse
+import faulthandler
 import math
 
 import cv2
@@ -98,6 +99,7 @@ def cmd_zero(cfg, args):
 
 
 def main(argv=None):
+    faulthandler.enable()   # print the Python stack if OpenCV / libcamera segfaults
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["pivot", "zero"])
     ap.add_argument("--config", default="config.yaml")
