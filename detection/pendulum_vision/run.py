@@ -11,7 +11,9 @@ import argparse
 import faulthandler
 from collections import deque
 import csv
+from datetime import datetime, timezone
 import math
+import subprocess
 import time
 
 import cv2
@@ -22,8 +24,18 @@ from .camera import open_source
 from .config import load_config
 from .pipeline import PendulumPipeline
 
-COLUMNS = ["t", "theta_rad", "theta_deg", "v_ms", "v_filtered_ms", "bob_x_mm", "bob_y_mm",
+COLUMNS = ["t", "epoch_s", "iso", "theta_rad", "theta_deg", "v_ms", "v_filtered_ms", "bob_x_mm", "bob_y_mm",
            "eff_length_mm", "reproj_err_px", "flags"]
+
+
+def ntp_synchronised():
+    """'yes' / 'no' from timedatectl, or 'unknown'."""
+    try:
+        out = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                             capture_output=True, text=True, timeout=2)
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
 
 
 class FrameStats:
@@ -99,6 +111,8 @@ def main(argv=None):
                     help="overlay rate for --show / --overlay-video (drawing every frame can't keep up with 120 fps)")
     ap.add_argument("--status-every", type=float, default=2.0, help="seconds between status lines (0 = off)")
     ap.add_argument("--max-frames", type=int, default=0)
+    ap.add_argument("--start-epoch", type=float, default=None,
+                    help="file sources: Unix time (s) of the first frame, for the epoch_s / iso columns")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -110,6 +124,14 @@ def main(argv=None):
     print(f"intrinsics RMS {intr['rms']:.3f} px (at calibration resolution)")
     if getattr(src, "scaler_crop", None) is not None:
         print(f"ScalerCrop {list(src.scaler_crop)} (camera.scaler_crop for processing recordings)")
+    if hasattr(src, "sensor_clock_name"):
+        print(f"SensorTimestamp clock: {src.sensor_clock_name} (frame -> delivery latency "
+              f"{src.capture_latency_s * 1e3:.1f} ms); epoch = sensor time + system clock offset")
+        print(f"system clock NTP-synchronised: {ntp_synchronised()}")
+    if hasattr(src, "start_epoch"):
+        src.start_epoch = args.start_epoch
+        if args.start_epoch is None:
+            print("note: file source without --start-epoch: epoch_s / iso columns will be empty")
     overlay_every = max(1, int(round(1.0 / (src.frame_interval * args.show_fps))))
     pipe = PendulumPipeline(cfg, src.K, src.D)
     pipe.on_static_pose = print_pose_report
@@ -139,7 +161,10 @@ def main(argv=None):
                     stats["L"].append(m.eff_length)
                 v_f = float(windspeed.speed(np.mean(win), cfg.windspeed)) if win else float("nan")
                 bx, by = (m.bob_xy if m.bob_xy is not None else (float("nan"), float("nan")))
-                w.writerow([f"{t:.6f}", f"{m.theta:.6f}", f"{math.degrees(m.theta):.4f}", f"{v:.4f}",
+                e = src.epoch(t)
+                iso = (datetime.fromtimestamp(e, timezone.utc).isoformat(timespec="milliseconds")
+                       if np.isfinite(e) else "")
+                w.writerow([f"{t:.6f}", f"{e:.6f}", iso, f"{m.theta:.6f}", f"{math.degrees(m.theta):.4f}", f"{v:.4f}",
                             f"{v_f:.4f}", f"{bx:.3f}", f"{by:.3f}", f"{m.eff_length:.3f}",
                             f"{m.reproj_px:.3f}", "|".join(m.flags)])
                 if m.bob_xy is not None:

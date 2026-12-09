@@ -7,6 +7,40 @@ import cv2
 import numpy as np
 
 
+def clock_offset_ns(clock, samples=7):
+    """CLOCK_REALTIME minus `clock`, in ns, from the tightest of several back-to-back readings."""
+    best = None
+    for _ in range(samples):
+        a = time.clock_gettime_ns(time.CLOCK_REALTIME)
+        b = time.clock_gettime_ns(clock)
+        c = time.clock_gettime_ns(time.CLOCK_REALTIME)
+        if best is None or c - a < best[0]:
+            best = (c - a, (a + c) // 2 - b)
+    return best[1]
+
+
+class EpochClock:
+    """Converts seconds on a Linux clock (e.g. CLOCK_BOOTTIME) to Unix epoch seconds.
+
+    The offset to the system (wall) clock is re-measured every `refresh_s`, so
+    NTP corrections to the system clock during a run are followed.
+    """
+
+    def __init__(self, clock, refresh_s=1.0):
+        self.clock = clock
+        self.refresh_s = refresh_s
+        self._next = 0.0
+        self.offset_s = 0.0
+        self.to_epoch(0.0)
+
+    def to_epoch(self, t_s):
+        now = time.monotonic()
+        if now >= self._next:
+            self.offset_s = clock_offset_ns(self.clock) * 1e-9
+            self._next = now + self.refresh_s
+        return t_s + self.offset_s
+
+
 def load_intrinsics(path):
     """Returns dict(K, D, image_size (w, h), rms) from the calibration .npz (fisheye model)."""
     c = np.load(path)
@@ -59,15 +93,45 @@ class PiCameraSource:
         self.scaler_crop = crop
         self.K = crop_intrinsics(intr["K"], crop, size)
         self.D = intr["D"]
+        self.sensor_clock, self.sensor_clock_name, self.capture_latency_s = self._identify_clock()
+        self.epoch_clock = EpochClock(self.sensor_clock)
+
+    def _identify_clock(self):
+        """Which Linux clock SensorTimestamp is on: the one it lags by a small positive amount.
+
+        libcamera documents CLOCK_BOOTTIME; the kernel's V4L2 timestamps are
+        CLOCK_MONOTONIC. They only differ by time spent suspended.
+        """
+        md = self.picam2.capture_metadata()
+        ts = md.get("SensorTimestamp")
+        now = {"CLOCK_BOOTTIME": time.clock_gettime_ns(time.CLOCK_BOOTTIME),
+               "CLOCK_MONOTONIC": time.clock_gettime_ns(time.CLOCK_MONOTONIC)}
+        if ts is None:
+            print("warning: no SensorTimestamp in metadata; using CLOCK_BOOTTIME at capture time")
+            return time.CLOCK_BOOTTIME, "CLOCK_BOOTTIME (capture time)", float("nan")
+        for name in ("CLOCK_BOOTTIME", "CLOCK_MONOTONIC"):
+            lag = now[name] - ts
+            if 0 <= lag < 1_000_000_000:
+                return getattr(time, name), name, lag * 1e-9
+        print(f"warning: SensorTimestamp {ts} matches neither CLOCK_BOOTTIME ({now['CLOCK_BOOTTIME']}) "
+              f"nor CLOCK_MONOTONIC ({now['CLOCK_MONOTONIC']}); epoch times will be wrong")
+        return time.CLOCK_BOOTTIME, "unknown (assumed CLOCK_BOOTTIME)", float("nan")
 
     def read(self):
         req = self.picam2.capture_request()
         try:
             frame = req.make_array("main")
-            t = req.get_metadata().get("SensorTimestamp", time.monotonic_ns()) * 1e-9
+            ts = req.get_metadata().get("SensorTimestamp")
+            if ts is None:
+                ts = time.clock_gettime_ns(self.sensor_clock)
+            t = ts * 1e-9
         finally:
             req.release()
         return t, frame
+
+    def epoch(self, t):
+        """Frame time (sensor clock, s) -> Unix epoch seconds."""
+        return self.epoch_clock.to_epoch(t)
 
     def close(self):
         self.picam2.stop()
@@ -100,6 +164,7 @@ class FileSource:
             self.K = intr["K"]
         self.D = intr["D"]
         self.frame_interval = 1.0 / self.fps
+        self.start_epoch = None      # set to the recording's start (Unix s) to get epoch times
         self.i = 0
 
     def read(self):
@@ -114,6 +179,9 @@ class FileSource:
         t = self.i / self.fps
         self.i += 1
         return t, frame
+
+    def epoch(self, t):
+        return self.start_epoch + t if self.start_epoch is not None else float("nan")
 
     def close(self):
         if self.cap is not None:
