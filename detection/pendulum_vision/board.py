@@ -46,10 +46,29 @@ class BoardDetector:
         self.board_ids = set(int(m.id) for m in cfg.markers)
         self.min_markers = min(cfg.pose.min_markers, len(self.board_ids))
 
-    def detect(self, frame):
-        """BGR or grey frame -> (obj (N,3) mm, img (N,2) px, ids) or None if too few markers."""
-        grey = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        corners, ids, _ = self.detector.detectMarkers(grey)
+    def _detect_rois(self, frame, rois):
+        """Detect inside each (x0, y0, x1, y1) box only; corners returned in full-frame pixels."""
+        corners, ids = [], []
+        for x0, y0, x1, y1 in rois:
+            sub = frame[y0:y1, x0:x1]
+            grey = sub if sub.ndim == 2 else cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+            c, i, _ = self.detector.detectMarkers(grey)
+            if i is not None and len(i):
+                corners += [cc + np.array([x0, y0], np.float32) for cc in c]
+                ids += np.asarray(i).reshape(-1).tolist()
+        return corners, (np.array(ids, np.int32) if ids else None)
+
+    def detect(self, frame, rois=None):
+        """BGR or grey frame -> (obj (N,3) mm, img (N,2) px, ids) or None if too few markers.
+
+        rois: optional list of (x0, y0, x1, y1) search boxes (e.g. around where the
+        markers are expected); much cheaper than searching the full frame.
+        """
+        if rois:
+            corners, ids = self._detect_rois(frame, rois)
+        else:
+            grey = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            corners, ids, _ = self.detector.detectMarkers(grey)
         if ids is None or len(ids) == 0:
             return None
         ids = np.asarray(ids).reshape(-1)   # (N,1) in OpenCV 4.x, (N,) in 5.x

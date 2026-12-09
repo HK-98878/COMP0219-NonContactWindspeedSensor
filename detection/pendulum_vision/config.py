@@ -13,6 +13,7 @@ class CameraCfg:
     resolution: tuple = (1332, 990)       # (w, h) of the frames processed
     scaler_crop: tuple | None = None      # (x0, y0, w, h) full-sensor crop; None = ask picamera2 / full sensor
     source: str = "picamera"              # "picamera", a video file path, or an image glob
+    fps: float = 120.0                    # picamera frame rate (sets FrameDurationLimits)
     controls: dict = field(default_factory=dict)  # passed to picamera2.set_controls
 
 
@@ -105,6 +106,7 @@ def load_config(path, rig_path=None):
         resolution=tuple(int(x) for x in cam.get("resolution", (1332, 990))),
         scaler_crop=None if cam.get("scaler_crop") is None else tuple(int(x) for x in cam["scaler_crop"]),
         source=str(cam.get("source", "picamera")),
+        fps=float(cam.get("fps", 120.0)),
         controls=dict(cam.get("controls") or {}),
     )
     aruco = ArucoCfg(**(raw.get("aruco") or {}))

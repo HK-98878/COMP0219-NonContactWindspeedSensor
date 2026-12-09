@@ -8,7 +8,8 @@ camera:
   scaler_crop: null        # [x0, y0, w, h]; null = read from picamera2. Required for recordings
                            # (printed by run.py / calibrate_rig on the Pi)
   source: picamera         # picamera | path/to/video.mp4 | "frames/*.png"
-  controls: {}             # passed to picamera2, e.g. {FrameRate: 120, ExposureTime: 2000}
+  fps: 120                 # picamera frame rate; exposure is capped at 1/fps by the AE
+  controls: {}             # extra picamera2 controls, e.g. {ExposureTime: 2000, AnalogueGain: 4.0}
 
 aruco:
   dictionary: DICT_4X4_50

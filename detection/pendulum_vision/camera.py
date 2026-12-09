@@ -40,14 +40,19 @@ class PiCameraSource:
         from picamera2 import Picamera2  # Pi only
         size = tuple(cam_cfg.resolution)
         self.picam2 = Picamera2()
+        # The video configuration defaults to FrameDurationLimits (33333, 33333), i.e. 30 fps,
+        # so the frame duration must be set explicitly. Auto exposure stays within it.
+        frame_us = int(round(1e6 / cam_cfg.fps))
+        controls = {"FrameDurationLimits": (frame_us, frame_us)}
+        controls.update(cam_cfg.controls)
         config = self.picam2.create_video_configuration(
             main={"size": size, "format": "RGB888"},   # RGB888 is BGR byte order, as OpenCV expects
             sensor={"output_size": size, "bit_depth": 10},
             buffer_count=6,
+            controls=controls,
         )
         self.picam2.configure(config)
-        if cam_cfg.controls:
-            self.picam2.set_controls(cam_cfg.controls)
+        self.frame_interval = frame_us * 1e-6
         self.picam2.start()
         time.sleep(0.5)
         crop = cam_cfg.scaler_crop or tuple(self.picam2.capture_metadata()["ScalerCrop"])
@@ -94,6 +99,7 @@ class FileSource:
         else:
             self.K = intr["K"]
         self.D = intr["D"]
+        self.frame_interval = 1.0 / self.fps
         self.i = 0
 
     def read(self):

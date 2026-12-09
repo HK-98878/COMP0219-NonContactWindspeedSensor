@@ -6,7 +6,10 @@ with the bob plane (z_bob) -> in-plane position (mm) -> theta.
 Static mode: the first `static_frames` frames with a good board detection are
 stacked into one pose, which is then frozen. Only the bob is processed per frame
 after that, which keeps the per-frame cost low enough for 120 fps. Every
-`recheck_interval_s` the board is detected again; if the frozen pose no longer
+`recheck_interval_s` the board is detected again, searching only small boxes
+around where the frozen pose puts the markers (a full-frame search takes long
+enough to drop frames); if the markers aren't found there, the next recheck
+searches the full frame. If the frozen pose no longer
 reprojects the corners within `moved_threshold_px`, the frame is flagged
 camera_moved and a new pose is collected (the old one is used meanwhile,
 flagged pose_stale).
@@ -22,7 +25,7 @@ import numpy as np
 
 from . import geometry
 from .angle import swing_angle
-from .board import BoardDetector
+from .board import BoardDetector, marker_object_points
 from .bob import SphereBob
 from .pose import DynamicPoseFilter, reprojection_rms, solve_pose, solve_static
 
@@ -50,6 +53,7 @@ class PendulumPipeline:
         self._obs = []
         self._collecting = cfg.pose.mode == "static"
         self._last_check = None
+        self._check_rois = None         # marker search boxes for the static recheck
         self._dyn = DynamicPoseFilter(cfg.pose.dynamic_window) if cfg.pose.mode == "dynamic" else None
         self.on_static_pose = None      # optional callback(pose, spread)
 
@@ -81,6 +85,8 @@ class PendulumPipeline:
                     self.pose, self.spread = pose, spread
                     self._collecting = False
                     self._last_check = t
+                    self._check_rois = self._marker_rois(pose, frame.shape)
+                    flags.append("pose_frozen")   # this frame included the (slow) stacked solve
                     if self.on_static_pose:
                         self.on_static_pose(pose, spread)
             if self._collecting:
@@ -88,14 +94,31 @@ class PendulumPipeline:
             return
         if pc.recheck_interval_s > 0 and t - self._last_check >= pc.recheck_interval_s:
             self._last_check = t
-            det = self.board.detect(frame)
+            det = self.board.detect(frame, self._check_rois)
             if det is None:
                 flags.append("board_not_found")
+                self._check_rois = None     # next recheck: full frame
             else:
+                self._check_rois = self._marker_rois(self.pose, frame.shape)
                 rms = reprojection_rms(det[0], det[1], self.pose.rvec, self.pose.tvec, self.K, self.D)
                 if rms > pc.moved_threshold_px:
                     flags.append("camera_moved")
                     self._collecting = True
+
+    def _marker_rois(self, pose, shape, pad_frac=0.75, min_pad=12):
+        """Search box per marker around its projection under `pose`, padded by a fraction of its size."""
+        h, w = shape[:2]
+        rois = []
+        for mk in self.cfg.markers:
+            px = geometry.project_points(marker_object_points(mk).astype(np.float64),
+                                         pose.rvec, pose.tvec, self.K, self.D)
+            (x0, y0), (x1, y1) = px.min(axis=0), px.max(axis=0)
+            pad = max(min_pad, pad_frac * max(x1 - x0, y1 - y0))
+            box = (max(0, int(x0 - pad)), max(0, int(y0 - pad)),
+                   min(w, int(np.ceil(x1 + pad)) + 1), min(h, int(np.ceil(y1 + pad)) + 1))
+            if box[2] - box[0] > 8 and box[3] - box[1] > 8:
+                rois.append(box)
+        return rois or None
 
     def _update_dynamic(self, frame, flags):
         _, p = self._good_detection(frame)
