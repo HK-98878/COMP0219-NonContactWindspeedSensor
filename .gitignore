@@ -1,2 +1,3 @@
 **/tests
+pytest.ini
 **/__pycache__
