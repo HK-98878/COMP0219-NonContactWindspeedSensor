@@ -1,0 +1,19 @@
+{
+  "ball_mass_g": 3.2,
+  "ball_diameter_mm": 40.0,
+  "string_length_mm": 222.0,
+  "string_length_definition": "effective_pivot_to_ball_top",
+  "anchor_spacing_mm": null,
+  "air_density_kg_m3": 1.225,
+  "air_dynamic_viscosity_pa_s": 0.0000181,
+  "gravity_m_s2": 9.80665,
+  "include_buoyancy": true,
+  "drag_model": "reynolds",
+  "constant_drag_coefficient": 0.47,
+  "drag_coefficient_scale": 1.0,
+  "zero_angle_deg": 0.0,
+  "max_calibration_angle_deg": 80.0,
+  "calibration_step_deg": 0.5,
+  "sensitivity_mass_range_g": [2.8, 3.6],
+  "sensitivity_drag_scale_range": [0.8, 1.2]
+}
