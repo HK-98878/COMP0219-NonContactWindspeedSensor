@@ -127,12 +127,14 @@ class Recorder:
             controls=controls)
         self.picam2.configure(config)
         self.sensor_mode = self.picam2.camera_configuration()["sensor"]
+        # YUV video is untagged in the mp4, so decoders guess range / matrix: keep what the ISP used
+        self.colour_space = str(self.picam2.camera_configuration().get("colour_space"))
         self.picam2.pre_callback = self._on_request
         self.take = None                # the take being recorded; read by the camera thread
         self.picam2.start()
 
         time.sleep(1.0)                 # let AE / AWB settle
-        if not args.auto_exposure:
+        if args.lock_exposure:
             self.picam2.set_controls({"AeEnable": False, "AwbEnable": False})
             time.sleep(0.2)
         md = self.picam2.capture_metadata()
@@ -148,11 +150,13 @@ class Recorder:
         take = self.take
         if take is None:
             return
-        ts = request.get_metadata().get("SensorTimestamp")
+        md = request.get_metadata()
+        ts = md.get("SensorTimestamp")
         if ts is None:
             ts = time.clock_gettime_ns(self.sensor_clock)
         e = self.epoch_clock.to_epoch(ts * 1e-9)
-        take["f"].write(f"{take['n']},{ts},{e:.6f}\n")
+        take["f"].write(f"{take['n']},{ts},{e:.6f},{md.get('ExposureTime', '')},"
+                        f"{md.get('AnalogueGain', float('nan')):.3f}\n")
         if take["prev"] is not None and ts - take["prev"] > 1.5e9 / self.fps:
             take["gaps"] += int(round((ts - take["prev"]) * self.fps * 1e-9)) - 1
         take["prev"] = ts
@@ -169,7 +173,7 @@ class Recorder:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         stem = os.path.join(self.args.out_dir, f"take{self.n_takes:02d}_{stamp}")
         f = open(stem + "_sensor.csv", "w", buffering=1 << 16)
-        f.write("row,sensor_ns,epoch_s\n")
+        f.write("row,sensor_ns,epoch_s,exposure_us,analogue_gain\n")
         take = {"stem": stem, "note": note, "f": f, "n": 0, "gaps": 0, "prev": None,
                 "first_epoch": None, "last_epoch": None, "t0": time.monotonic()}
         # A new encoder per take: it stamps pts relative to its own first frame.
@@ -244,8 +248,9 @@ class Recorder:
             "video_size": list(self.size),
             "sensor_mode": {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.sensor_mode.items()},
             "scaler_crop": self.scaler_crop,
+            "colour_space": self.colour_space,
             "bitrate_mbps": self.args.bitrate,
-            "auto_exposure": self.args.auto_exposure,
+            "lock_exposure": self.args.lock_exposure,
             "camera_state": {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.locked.items()},
             "sensor_clock": self.sensor_clock_name,
             "ntp_synchronised": ntp_synchronised(),
@@ -290,8 +295,9 @@ def main(argv=None):
                     help="H.264 bitrate in Mbit/s (default 20; higher keeps marker corners sharper)")
     ap.add_argument("--duration", type=float, default=0.0,
                     help="auto-stop each take after this many seconds (0 = until Enter / signal)")
-    ap.add_argument("--auto-exposure", action="store_true",
-                    help="keep AE/AWB running (default: settle 1 s, then lock, as in the 120 fps test script)")
+    ap.add_argument("--lock-exposure", action="store_true",
+                    help="settle AE/AWB for 1 s, then freeze them (as in the 120 fps test script). Default: "
+                         "same as the live pipeline - config camera.controls, auto for anything not set there")
     ap.add_argument("--status-every", type=float, default=5.0, help="seconds between [rec] lines (0 = off)")
     args = ap.parse_args(argv)
 
@@ -317,8 +323,9 @@ def main(argv=None):
         print(f"sensor mode {rec.sensor_mode}, video {args.size[0]}x{args.size[1]} @ {rec.fps:g} fps, "
               f"{args.bitrate:g} Mbit/s (~{mb_per_min:.0f} MB/min, {free_gb:.1f} GB free "
               f"= ~{free_gb * 1e3 / mb_per_min:.0f} min)")
+        print(f"colour space {rec.colour_space} (not tagged in the mp4)")
         print(f"ScalerCrop {rec.scaler_crop}  -> set camera.scaler_crop to this for offline processing")
-        print(f"exposure {'auto' if args.auto_exposure else 'locked'}: {rec.locked}")
+        print(f"exposure {'locked' if args.lock_exposure else 'as live pipeline'}: {rec.locked}")
         print(f"SensorTimestamp clock {rec.sensor_clock_name}; system clock NTP-synchronised: {ntp_synchronised()}")
         print(f"pid {os.getpid()}: Enter (optionally type a note first) = start/stop, q = quit, "
               f"kill -USR1 {os.getpid()} = start/stop, Ctrl+C = stop and quit")
