@@ -4,6 +4,9 @@
     python -m pendulum_vision.run --config config.yaml --out run.csv [--show] [--overlay-video out.mp4]
     python -m pendulum_vision.run --source recording.mp4 --out run.csv
 
+For a take from pendulum_vision.record, <take>_frames.csv next to the video is used
+automatically for the frame times (dropped frames stay as gaps, epoch from the camera clock).
+
 Needs the rig calibrated first (python -m pendulum_vision.calibrate_rig pivot / zero).
 """
 
@@ -13,6 +16,7 @@ from collections import deque
 import csv
 from datetime import datetime, timezone
 import math
+import os
 import subprocess
 import time
 
@@ -20,7 +24,7 @@ import cv2
 import numpy as np
 
 from . import overlay, windspeed
-from .camera import open_source
+from .camera import load_frame_times, open_source
 from .config import load_config
 from .pipeline import PendulumPipeline
 
@@ -112,7 +116,10 @@ def main(argv=None):
     ap.add_argument("--status-every", type=float, default=2.0, help="seconds between status lines (0 = off)")
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--start-epoch", type=float, default=None,
-                    help="file sources: Unix time (s) of the first frame, for the epoch_s / iso columns")
+                    help="file sources without timestamps: Unix time (s) of the first frame, for epoch_s / iso")
+    ap.add_argument("--timestamps",
+                    help="file sources: per-frame times from pendulum_vision.record (<take>_frames.csv). "
+                         "Default: <video>_frames.csv if it exists; 'none' to use frame index / fps")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -128,10 +135,25 @@ def main(argv=None):
         print(f"SensorTimestamp clock: {src.sensor_clock_name} (frame -> delivery latency "
               f"{src.capture_latency_s * 1e3:.1f} ms); epoch = sensor time + system clock offset")
         print(f"system clock NTP-synchronised: {ntp_synchronised()}")
-    if hasattr(src, "start_epoch"):
-        src.start_epoch = args.start_epoch
-        if args.start_epoch is None:
-            print("note: file source without --start-epoch: epoch_s / iso columns will be empty")
+    if hasattr(src, "set_frame_times"):
+        ts_path = args.timestamps
+        if ts_path is None and src.paths is None:
+            guess = os.path.splitext(cfg.camera.source)[0] + "_frames.csv"
+            ts_path = guess if os.path.exists(guess) else None
+        if ts_path and ts_path.lower() != "none":
+            gaps = src.set_frame_times(*load_frame_times(ts_path))
+            n_ts = len(src.frame_times[0])
+            print(f"frame times from {ts_path}: {n_ts} frames, {gaps} dropped frame(s) in the recording")
+            if src.cap is not None:
+                n_video = int(src.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                if n_video > 0 and n_video != n_ts:
+                    print(f"warning: video reports {n_video} frames but {ts_path} has {n_ts}")
+            if args.start_epoch is not None:
+                print("note: --start-epoch ignored, epoch times come from the timestamp file")
+        else:
+            src.start_epoch = args.start_epoch
+            if args.start_epoch is None:
+                print("note: file source without --start-epoch or timestamps: epoch_s / iso columns will be empty")
     overlay_every = max(1, int(round(1.0 / (src.frame_interval * args.show_fps))))
     pipe = PendulumPipeline(cfg, src.K, src.D)
     pipe.on_static_pose = print_pose_report

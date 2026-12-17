@@ -1,5 +1,6 @@
 """Intrinsics loading (with sensor-crop adjustment) and frame sources."""
 
+import csv
 import glob
 import time
 
@@ -137,6 +138,22 @@ class PiCameraSource:
         self.picam2.stop()
 
 
+def load_frame_times(path):
+    """(t_s, epoch_s) arrays, one per video frame, from record.py's <take>_frames.csv.
+
+    t_s is the camera's SensorTimestamp in seconds (the same clock as a live run), so
+    frames the camera or encoder dropped show up as gaps instead of shifting every later time.
+    """
+    t, e = [], []
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            t.append(int(row["sensor_ns"]) * 1e-9)
+            e.append(float(row["epoch_s"]))
+    if not t:
+        raise ValueError(f"{path}: no frames")
+    return np.asarray(t), np.asarray(e)
+
+
 class FileSource:
     """A video file or an image glob. Needs camera.scaler_crop unless frames are full-sensor."""
 
@@ -165,7 +182,18 @@ class FileSource:
         self.D = intr["D"]
         self.frame_interval = 1.0 / self.fps
         self.start_epoch = None      # set to the recording's start (Unix s) to get epoch times
+        self.frame_times = None      # (t_s, epoch_s) per frame: set_frame_times()
+        self._epoch_offset = float("nan")
+        self._extrapolated = 0
         self.i = 0
+
+    def set_frame_times(self, t_s, epoch_s):
+        """Use recorded per-frame times (load_frame_times) instead of i / fps and start_epoch."""
+        self.frame_times = (np.asarray(t_s, dtype=np.float64), np.asarray(epoch_s, dtype=np.float64))
+        d = np.diff(self.frame_times[0])
+        if len(d):
+            self.frame_interval = float(np.median(d))
+        return int(np.sum(np.round(d / self.frame_interval) - 1)) if len(d) else 0
 
     def read(self):
         if self.paths is not None:
@@ -176,11 +204,25 @@ class FileSource:
             ok, frame = self.cap.read()
             if not ok:
                 return None
-        t = self.i / self.fps
+        if self.frame_times is not None:
+            ts, es = self.frame_times
+            if self.i < len(ts):
+                t, self._epoch_offset = ts[self.i], es[self.i] - ts[self.i]
+            else:            # video has more frames than the timestamp file: continue at the frame rate
+                if self._extrapolated == 0:
+                    print(f"warning: video has more frames than the timestamp file ({len(ts)}); "
+                          "extrapolating times at the frame rate")
+                self._extrapolated += 1
+                t = ts[-1] + (self.i - len(ts) + 1) * self.frame_interval
+                self._epoch_offset = es[-1] - ts[-1]
+        else:
+            t = self.i / self.fps
         self.i += 1
         return t, frame
 
     def epoch(self, t):
+        if self.frame_times is not None:
+            return t + self._epoch_offset
         return self.start_epoch + t if self.start_epoch is not None else float("nan")
 
     def close(self):

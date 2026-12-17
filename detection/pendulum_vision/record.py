@@ -25,7 +25,9 @@ Per take, in --out-dir:
 
 Processing a take later (on any machine):
     set camera.scaler_crop in config.yaml to the value printed / stored in _meta.json, then
-    python -m pendulum_vision.run --source recordings/takeNN_....mp4 --start-epoch <start_epoch> --out takeNN.csv
+    python -m pendulum_vision.run --source recordings/takeNN_....mp4 --out takeNN.csv
+    (run.py picks up takeNN_..._frames.csv next to the video for the frame times; keep them together.
+    Without it, add --start-epoch <start_epoch from _meta.json>.)
 """
 
 import argparse
@@ -268,7 +270,10 @@ class Recorder:
             w.writerow([meta["video"], take["note"], meta["start_iso"], meta["stop_iso"],
                         f"{start_epoch:.6f}" if start_epoch else "", meta["duration_s"],
                         len(sensor), take["gaps"], mp4_frames if mp4_frames is not None else ""])
-        if start_epoch:
+        if mp4_frames is not None:
+            print(f"  offline: python -m pendulum_vision.run --source {stem}.mp4 "
+                  f"--out {os.path.basename(stem)}.csv")
+        elif start_epoch:
             print(f"  offline: python -m pendulum_vision.run --source {stem}.mp4 "
                   f"--start-epoch {start_epoch:.6f} --out {os.path.basename(stem)}.csv")
 

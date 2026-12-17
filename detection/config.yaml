@@ -9,7 +9,11 @@ camera:
                            # (printed by run.py / calibrate_rig on the Pi)
   source: picamera         # picamera | path/to/video.mp4 | "frames/*.png"
   fps: 120                 # picamera frame rate; exposure is capped at 1/fps by the AE
-  controls: {}             # extra picamera2 controls, e.g. {ExposureTime: 2000, AnalogueGain: 4.0}
+  controls:                # extra picamera2 controls, e.g. {ExposureTime: 2000, AnalogueGain: 4.0}
+    ExposureTime: 4000
+    AnalogueGain: 40.0
+    AwbEnable: false
+    ColourGains: [2.310401439666748, 2.183934450149536]
 
 aruco:
   dictionary: DICT_4X4_50
