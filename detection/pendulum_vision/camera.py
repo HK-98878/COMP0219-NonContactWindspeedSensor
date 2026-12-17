@@ -135,6 +135,8 @@ class PiCameraSource:
         return self.epoch_clock.to_epoch(t)
 
     def close(self):
+        m = self.picam2.capture_metadata()
+        print("Exposure",m["ExposureTime"], "Gain",m["AnalogueGain"], "ColourGains",m["ColourGains"])
         self.picam2.stop()
 
 

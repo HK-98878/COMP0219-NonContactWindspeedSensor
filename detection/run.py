@@ -15,8 +15,8 @@ def compute_mask(image):
 
     mask = cv2.inRange(
         hsv,
-        np.array([15, 120, 120]), # 0
-        np.array([80, 255, 255])  # 80
+        np.array([15, 180, 120]), # 0
+        np.array([30, 255, 255])  # 80
     )
 
     return mask
@@ -38,7 +38,12 @@ size = (1332, 990)               # Cropped region for 120 fps-compatibility
 
 config = picam2.create_preview_configuration(
     main={"size": size, "format": "RGB888"},
-    sensor = {"output_size": size, "bit_depth": 10}
+    sensor = {"output_size": size, "bit_depth": 10},
+    controls = dict(
+        ExposureTime=4000,
+        AnalogueGain=40.0,
+        AwbEnable=False,
+        ColourGains=[2.310401439666748, 2.183934450149536])
 )
 picam2.configure(config)
 picam2.start(); time.sleep(0.5)
@@ -59,7 +64,7 @@ m1, m2 = cv2.fisheye.initUndistortRectifyMap(K2, D, np.eye(3), newK, size, cv2.C
 
 # ROI tracking + RANSAC circle fit (see ball_tracker.py). Set r_min / r_max to the
 # ball's expected pixel radius range once known - it makes acquisition more robust.
-tracker = BallTracker("orange")
+tracker = BallTracker("orange", r_min=50, r_max=200)
 
 print("Sensor opened. Press 'q' to quit.")
 mask_mode = False

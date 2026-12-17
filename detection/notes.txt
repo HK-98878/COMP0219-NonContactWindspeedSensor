@@ -1,0 +1,4 @@
+python -m pendulum_vision.calibrate_rig pivot --seconds 10
+python -m pendulum_vision.calibrate_rig zero --seconds 5
+
+python -m pendulum_vision.run --out run1.csv
